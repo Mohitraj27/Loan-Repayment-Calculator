@@ -26,8 +26,6 @@ npm.cmd --prefix frontend run build
 
 Open [the app](http://127.0.0.1:8000). For frontend development, run `npm.cmd --prefix frontend run dev`; the calculator does not need a backend API.
 
-The existing claim-checklist API remains available for compatibility with the earlier prototype, but is not used by the calculator.
-
 ## Streamlit demo
 
 After installing `requirements.txt`, run:
