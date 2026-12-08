@@ -207,8 +207,13 @@ tfoot th, tfoot td { position: sticky; bottom: 0; background: var(--pale); borde
 .versions-table :is(th, td) { padding: 2px 8px; }
 .overview-panel .disclaimer { margin: 0; }
 .disclaimer { margin: 12px 4px; color: var(--muted); font-size: .75rem; }
-.export-card { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.export-card { display: grid; gap: 8px; margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--pale); }
+.export-card h2 { margin: 0; font-size: 1rem; }
+.export-hint { margin: 0; color: var(--muted); font-size: .8rem; }
 .export-download { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.export-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 43px; padding-inline: 16px; }
+.export-button:disabled { opacity: .55; cursor: not-allowed; }
+@media (max-width: 380px) { .export-download { grid-template-columns: 1fr; } }
 
 @media (width < 840px) {
   .app-layout { grid-template: "toggle" auto "tabs" auto "workspace" minmax(0, 1fr) / minmax(0, 1fr); }
