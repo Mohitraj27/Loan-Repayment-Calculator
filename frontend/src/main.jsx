@@ -539,12 +539,19 @@ function App() {
           title="Ctrl+Shift+Z">Redo</button><small>Up to 100 changes</small></div>
         <section className="export-card" aria-labelledby="export-title">
           <h2 id="export-title">Export results</h2>
+          <p className="export-hint">{downloadFormat === 'json'
+            ? 'Inputs, revisions and results, to reload or share.'
+            : 'Every installment in a spreadsheet-ready file.'}</p>
           <div className="export-download">
-            <label className="field">
+            <label className="field"><span>Format</span>
               <select value={downloadFormat} onChange={event => setDownloadFormat(event.target.value)}>
                 <option value="csv">Schedule CSV</option><option value="json">Scenario JSON</option>
               </select></label>
-            <button type="button" className="button primary" disabled={!result} onClick={downloadResults}>Download</button>
+            <button type="button" className="button primary export-button" disabled={!result} onClick={downloadResults}>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2"
+                strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
+              Download
+            </button>
           </div>
         </section>
       </aside>
