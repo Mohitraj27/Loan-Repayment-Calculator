@@ -2,6 +2,8 @@
 
 A browser-based calculator for reducing-balance loans. Enter a loan amount, annual rate, term, repayment frequency and first payment date to see the installment, interest, payoff date and complete schedule. The design and calculation rules are documented in [Loan Repayment Calculator Design and Logic.docx](<./Loan Repayment Calculator Design and Logic.docx>).
 
+![Loan Repayment Calculator dashboard showing the loan details, repayment overview, payoff chart, and open Loan Repayment Assistant listing a sample revision](./screenshots/loan-repayment-dashboard.png)
+
 A fresh plan starts with zeroes in the numeric fields and no first installment date. The field examples aren't applied automatically. Enter a positive amount, a term of at least one month, and a first installment date to calculate a schedule, or choose a sample loan.
 
 Use **Loan details** to show or hide the sidebar. Under **Export results**, choose CSV or JSON and select **Download** to save a file. On small screens, select **Hide** to return to the dashboard. **Overview** shows the repayment summary, balance chart and saved scenarios in one view. Save, compare, load or delete versions beside the chart (below it on phones). Long comparisons scroll inside their card without moving the overview. Switch to **Revisions** or **Schedule** without changing your scenario.
