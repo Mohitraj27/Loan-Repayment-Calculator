@@ -70,7 +70,7 @@ button { cursor: pointer; }
 .preset-block { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .field-label, .field span { display: block; color: var(--ink); font-size: .86rem; font-weight: 650; }
 .preset-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0 5px; }
-.preset-block small, .input-note, .table-note { color: var(--muted); font-size: .75rem; }
+.preset-block small, .field-example, .input-note, .table-note { color: var(--muted); font-size: .75rem; }
 .chip { min-height: 34px; padding: 4px 11px; border: 1px solid var(--line); border-radius: 99px; background: var(--paper); color: var(--accent); font-size: .78rem; font-weight: 700; }
 .chip:hover { background: var(--pale); border-color: var(--accent); }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -243,4 +243,33 @@ tfoot th, tfoot td { position: sticky; bottom: 0; background: var(--pale); borde
   .chart-axis { font-size: .58rem; }
   .revision-list li { align-items: start; flex-wrap: wrap; }
   .revision-list .row-actions { margin-left: 39px; }
+}
+
+.assistant-launcher { position: fixed; right: 20px; bottom: 20px; z-index: 20; display: inline-flex; align-items: center; gap: 9px; min-height: 48px; padding: 10px 18px; border: 0; border-radius: 999px; background: var(--accent); color: var(--paper); box-shadow: 0 10px 28px #05283044; font-size: .88rem; font-weight: 750; }
+.assistant-launcher:hover { filter: brightness(.94); }
+.assistant-launcher[aria-expanded=true] { background: var(--teal); }
+.assistant-panel { position: fixed; right: 20px; bottom: 82px; z-index: 21; display: flex; flex-direction: column; width: min(380px, calc(100vw - 40px)); height: min(580px, calc(100dvh - 120px)); border: 1px solid var(--line); border-radius: 16px; background: var(--paper); color: var(--ink); box-shadow: 0 18px 48px #05283044; overflow: hidden; }
+.assistant-panel-expanded { width: min(640px, calc(100vw - 40px)); height: min(760px, calc(100dvh - 94px)); }
+.assistant-panel[hidden] { display: none; }
+.assistant-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px; background: var(--teal); color: #fff; }
+.assistant-header h2 { font-size: 1rem; }
+.assistant-header p { margin-top: 2px; color: #cfe6e8; font-size: .8rem; }
+.assistant-header-actions { flex: none; display: flex; gap: 4px; }
+.assistant-header-button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #fff; font-size: 1.4rem; line-height: 1; }
+.assistant-header-button:hover { background: #ffffff1f; }
+.assistant-log { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px; overflow-y: auto; background: var(--background); }
+.assistant-message { max-width: 88%; padding: 9px 12px; border-radius: 12px; font-size: .88rem; white-space: pre-line; overflow-wrap: anywhere; }
+.assistant-message.assistant { align-self: flex-start; border: 1px solid var(--line); background: var(--paper); }
+.assistant-message.user { align-self: flex-end; background: var(--accent); color: var(--paper); }
+.assistant-message.error { align-self: flex-start; border: 1px solid var(--coral); background: var(--coral-bg); color: var(--coral); }
+.assistant-suggestions { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 0; background: var(--paper); }
+.assistant-form { display: flex; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--line); background: var(--paper); }
+.assistant-form input { flex: 1; min-width: 0; min-height: 42px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+.assistant-form input:focus-visible { border-color: var(--accent); }
+.assistant-footer { padding: 0 14px 10px; background: var(--paper); color: var(--muted); font-size: .72rem; text-align: center; }
+@media (max-width: 580px) {
+  .assistant-launcher { right: 12px; bottom: 12px; padding: 10px; }
+  .assistant-launcher span { display: none; }
+  .assistant-panel { right: 8px; bottom: 70px; width: auto; left: 8px; height: min(72dvh, 580px, calc(100dvh - 82px)); }
+  .assistant-panel-expanded { height: min(760px, calc(100dvh - 82px)); }
 }

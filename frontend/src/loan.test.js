@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildSchedule, scheduleCSV, scenarioJSON } from './loan.js';
+import { buildSchedule, normalizeInputs, scheduleCSV, scenarioJSON } from './loan.js';
 
 const sample = {
   principal: 2500000, rate: 8.5, years: 20, months: 0,
@@ -11,6 +11,17 @@ const revisions = [
   { id: 2, type: 'prepay', at: 36, value: 200000, mode: 'tenure' },
   { id: 3, type: 'rate', at: 61, value: 8, mode: 'emi' },
 ];
+
+test('accepts unset required fields only when validating a draft', () => {
+  const draft = { ...sample, principal: 0, years: 0, months: 0, start: '' };
+  const draftOptions = { allowIncomplete: true };
+  assert.equal(normalizeInputs(draft, draftOptions).principal, 0);
+  assert.equal(normalizeInputs({ ...draft, principal: 2500000 }, draftOptions).start, '');
+  assert.throws(() => buildSchedule(draft, []), /Loan amount/);
+  assert.throws(() => normalizeInputs({ ...draft, principal: -1 }, draftOptions), /Loan amount/);
+  assert.throws(() => normalizeInputs({ ...draft, months: 12 }, draftOptions), /Months/);
+  assert.throws(() => normalizeInputs({ ...draft, start: '2027-02-30' }, draftOptions), /installment date/);
+});
 
 test('matches each step of the documented home-loan example', () => {
   const original = buildSchedule(sample, []);

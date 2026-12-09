@@ -69,7 +69,7 @@ function dueDate(start, freq, index) {
   return `${String(date.getFullYear()).padStart(4, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-export function normalizeInputs(inputs) {
+export function normalizeInputs(inputs, { allowIncomplete = false } = {}) {
   if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) {
     throw new LoanValidationError('Enter the loan details.');
   }
@@ -78,18 +78,18 @@ export function normalizeInputs(inputs) {
   const years = number(inputs.years, 'Years');
   const months = number(inputs.months, 'Months');
   const fee = number(inputs.fee, 'Processing fee');
-  if (principal <= 0 || cents(principal, 'Loan amount') < 1) {
+  if (!(allowIncomplete && principal === 0) && (principal <= 0 || cents(principal, 'Loan amount') < 1)) {
     throw new LoanValidationError('Loan amount must be at least 0.01.');
   }
   if (rate < 0 || rate > 50) throw new LoanValidationError('Annual interest rate must be between 0% and 50%.');
   if (!Number.isInteger(years) || years < 0 || years > 40) {
     throw new LoanValidationError('Years must be a whole number from 0 to 40.');
   }
-  if (!Number.isInteger(months) || months < 0 || months > 11 || years * 12 + months < 1) {
+  if (!Number.isInteger(months) || months < 0 || months > 11 || (!allowIncomplete && years * 12 + months < 1)) {
     throw new LoanValidationError('Months must be from 0 to 11, and the term must be at least one month.');
   }
   if (!Object.hasOwn(FREQUENCIES, inputs.freq)) throw new LoanValidationError('Choose a valid repayment frequency.');
-  parseDate(inputs.start);
+  if (!allowIncomplete || inputs.start !== '') parseDate(inputs.start);
   if (fee < 0) throw new LoanValidationError('Processing fee cannot be negative.');
   if (!CURRENCIES.includes(inputs.ccy)) throw new LoanValidationError('Choose a supported currency.');
   return { principal: cents(principal, 'Loan amount') / 100, rate, years, months, freq: inputs.freq, start: inputs.start, fee, ccy: inputs.ccy };

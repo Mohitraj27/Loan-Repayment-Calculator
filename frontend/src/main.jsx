@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   buildSchedule, CURRENCIES, DEFAULT_INPUTS, FREQUENCIES, LoanValidationError,
@@ -6,6 +6,8 @@ import {
 } from './loan.js';
 import './style.css';
 import Notifications from './notifications.jsx';
+import LoanAssistant from './assistant.jsx';
+import { ASSISTANT_HELP, AssistantError, FIELD_LABELS } from './assistant-commands.js';
 
 if (import.meta.env.MODE === 'streamlit') import('./streamlit.js');
 
@@ -15,10 +17,24 @@ const PRESETS = [
   { label: 'Personal', inputs: { ...DEFAULT_INPUTS, principal: 500000, rate: 12, years: 4, fee: 1 } },
   { label: 'Education', inputs: { ...DEFAULT_INPUTS, principal: 1500000, rate: 10, years: 10 } },
 ];
-const NEW_REVISION = { type: 'rate', at: '', value: '', mode: 'tenure' };
+const NEW_REVISION = { type: 'rate', at: 0, value: 0, mode: 'tenure' };
 const REVISION_NAMES = { rate: 'Rate change', prepay: 'Prepayment', emi: 'New installment' };
+const REVISION_EXAMPLES = { rate: 9.25, prepay: 50000, emi: 20000 };
 const DASHBOARD_TABS = ['Overview', 'Revisions', 'Schedule'];
 const WIDE_LAYOUT = '(min-width: 840px)';
+const PLAN_SETUP = 'Enter a loan amount, a term of at least one month, and the first installment date, or load a sample loan.';
+
+function NumericField({ label, example, full, value, ...inputProps }) {
+  const id = useId();
+  const hint = `e.g. ${example}`;
+  const showHint = value === 0 || value === '0';
+  return <label className={`field${full ? ' full' : ''}`}>
+    <span id={id}>{label}</span>
+    <input type="number" {...inputProps} value={value} placeholder={hint}
+      aria-labelledby={id} aria-describedby={showHint ? `${id}-example` : undefined} />
+    {showHint && <small className="field-example" id={`${id}-example`}>{hint}</small>}
+  </label>;
+}
 
 function DashboardTabs({ active, select }) {
   function navigate(event, index) {
@@ -41,7 +57,14 @@ function DashboardTabs({ active, select }) {
 }
 
 function freshScenario() {
-  return { inp: { ...DEFAULT_INPUTS }, events: [] };
+  return {
+    inp: { ...DEFAULT_INPUTS, principal: 0, rate: 0, fee: 0, years: 0, months: 0, start: '' },
+    events: [],
+  };
+}
+
+function scheduleReady(inputs) {
+  return inputs.principal > 0 && (inputs.years > 0 || inputs.months > 0) && inputs.start !== '';
 }
 
 function readScenario(value) {
@@ -73,7 +96,7 @@ function readStoredData() {
     try {
       restored.scenario = readScenario(JSON.parse(stateText));
     } catch {
-      notices.push('The saved scenario could not be read; the sample loan is shown instead.');
+      notices.push('The saved scenario could not be read; a blank plan is shown instead.');
     }
   }
   if (versionText !== null) {
@@ -119,6 +142,32 @@ function termLabel(count, frequency) {
   ].filter(Boolean).join(' ');
 }
 
+function formatMoney(value, code) {
+  const currency = CURRENCIES.includes(code) ? code : 'INR';
+  return new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', {
+    style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2,
+  }).format(value);
+}
+
+function formatInput(key, value, money) {
+  if (key === 'freq') return FREQUENCIES[value]?.label ?? String(value);
+  if (key === 'ccy') return String(value);
+  if (key === 'start') return /^\d{4}-\d{2}-\d{2}$/.test(value) ? formatDate(value) : 'empty';
+  const number = typeof value === 'number' ? value : value.trim() === '' ? NaN : Number(value);
+  if (!Number.isFinite(number)) return 'empty';
+  if (key === 'principal') return money(number);
+  if (key === 'rate' || key === 'fee') return `${number}%`;
+  if (key === 'years') return `${number} ${number === 1 ? 'year' : 'years'}`;
+  if (key === 'months') return `${number} ${number === 1 ? 'month' : 'months'}`;
+  return String(number);
+}
+
+function describeRevision(event, money) {
+  const amount = event.type === 'rate' ? `${event.value}%` : money(event.value);
+  const mode = event.type === 'emi' ? '' : event.mode === 'tenure' ? ', keep installment' : ', keep end date';
+  return `${REVISION_NAMES[event.type]} ${amount} at installment ${event.at}${mode}`;
+}
+
 function sumAmounts(rows, field) {
   return rows.reduce((total, row) => total + Math.round(row[field] * 100), 0) / 100;
 }
@@ -141,8 +190,7 @@ function yearlySchedule(rows) {
   return years;
 }
 
-function BalanceChart({ result, original, events, money }) {
-  const [metric, setMetric] = useState('Balance');
+function BalanceChart({ result, original, events, money, metric, setMetric }) {
   const title = { Balance: 'Balance over time', Interest: 'Cumulative interest paid', Payments: 'Cumulative repayments' }[metric];
   const plot = useRef(null);
   const [{ width, height }, setSize] = useState({ width: 460, height: 220 });
@@ -273,6 +321,7 @@ function App() {
   const [tab, setTab] = useState('Overview');
   const [detailsOpen, setDetailsOpen] = useState(() => window.matchMedia(WIDE_LAYOUT).matches);
   const [scheduleView, setScheduleView] = useState('year');
+  const [chartMetric, setChartMetric] = useState('Balance');
   const [downloadFormat, setDownloadFormat] = useState('csv');
   const detailsToggle = useRef(null);
   const [stored] = useState(readStoredData);
@@ -354,8 +403,10 @@ function App() {
 
   const calculation = useMemo(() => {
     try {
+      const inputs = normalizeInputs(scenario.inp, { allowIncomplete: true });
+      if (!scheduleReady(inputs)) return {};
       return {
-        inputs: normalizeInputs(scenario.inp),
+        inputs,
         result: buildSchedule(scenario.inp, scenario.events),
         original: buildSchedule(scenario.inp, []),
         error: '',
@@ -366,10 +417,7 @@ function App() {
     }
   }, [scenario]);
   const currency = CURRENCIES.includes(scenario.inp.ccy) ? scenario.inp.ccy : 'INR';
-  const formatter = useMemo(() => new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', {
-    style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2,
-  }), [currency]);
-  const money = useCallback(value => formatter.format(value), [formatter]);
+  const money = useCallback(value => formatMoney(value, currency), [currency]);
   const versionResults = useMemo(() => versions.map(version => ({
     ...version, result: buildSchedule(version.state.inp, version.state.events),
   })), [versions]);
@@ -397,12 +445,40 @@ function App() {
     commit(current => ({ ...current, inp: { ...current.inp, [key]: value } }));
   }
 
-  function usePreset(preset) {
-    commit(() => ({ inp: { ...preset.inputs }, events: [] }));
+  function resetDraft() {
     setDraft(NEW_REVISION);
     setEditingId(null);
     setDraftError('');
-    notify('info', `${preset.label} loan sample loaded. Previous revisions were cleared.`);
+  }
+
+  function nextRevisionId(events) {
+    let id = Math.max(Date.now(), lastId.current + 1);
+    while (events.some(item => item.id === id)) id += 1;
+    lastId.current = id;
+    return id;
+  }
+
+  function applyScenario(next) {
+    const inputs = normalizeInputs(next.inp, { allowIncomplete: true });
+    if (scheduleReady(inputs)) buildSchedule(next.inp, next.events);
+    commit(() => next);
+  }
+
+  function restartScenario() {
+    commit(freshScenario);
+    resetDraft();
+    setTab('Overview');
+    setDetailsOpen(window.matchMedia(WIDE_LAYOUT).matches);
+    setScheduleView('year');
+    setChartMetric('Balance');
+    setDownloadFormat('csv');
+    return 'Restarted. Chat, current loan details, revisions, and view selections were reset. Saved versions were kept.';
+  }
+
+  function usePreset(preset) {
+    commit(() => ({ inp: { ...preset.inputs }, events: [] }));
+    resetDraft();
+    return `${preset.label} loan sample loaded. Previous revisions were cleared.`;
   }
 
   function saveRevision(event) {
@@ -411,12 +487,7 @@ function App() {
       reportDraftError('This revision no longer exists. Cancel editing and add it again.');
       return;
     }
-    let id = editingId;
-    if (id === null) {
-      id = Math.max(Date.now(), lastId.current + 1);
-      while (scenario.events.some(item => item.id === id)) id += 1;
-      lastId.current = id;
-    }
+    const id = editingId ?? nextRevisionId(scenario.events);
     try {
       const revision = normalizeRevisions([{ ...draft, id }])[0];
       commit(current => ({
@@ -450,24 +521,34 @@ function App() {
   }
 
   function saveVersion() {
-    if (!result) return;
+    if (!result) return '';
     const nextNumber = Math.max(0, ...versions.map(version => Number(/^Version (\d+)$/.exec(version.label)?.[1] ?? 0))) + 1;
     const state = { inp: normalizeInputs(scenario.inp), events: normalizeRevisions(scenario.events) };
     setVersions(current => [...current, { label: `Version ${nextNumber}`, savedAt: new Date().toISOString(), state }]);
     setVersionsDirty(true);
-    notify('success', `Version ${nextNumber} saved in this browser.`);
+    return `Version ${nextNumber} saved in this browser.`;
+  }
+
+  function findVersion(number) {
+    const version = versions.find(item => item.label === `Version ${number}`);
+    if (!version) throw new AssistantError(`There is no Version ${number}. Type list versions to see saved versions.`);
+    return version;
+  }
+
+  function deleteVersion(label) {
+    setVersions(current => current.filter(item => item.label !== label));
+    setVersionsDirty(true);
+    return `${label} deleted.`;
   }
 
   function loadVersion(version) {
     commit(() => ({ inp: { ...version.state.inp }, events: version.state.events.map(event => ({ ...event })) }));
-    setDraft(NEW_REVISION);
-    setEditingId(null);
-    setDraftError('');
-    notify('info', `${version.label} loaded.`);
+    resetDraft();
+    return `${version.label} loaded.`;
   }
 
-  function downloadResults() {
-    const csv = downloadFormat === 'csv';
+  function downloadResults(format = downloadFormat) {
+    const csv = format === 'csv';
     const text = csv ? scheduleCSV(result) : scenarioJSON(scenario.inp, scenario.events, result);
     const blob = new Blob([text], { type: csv ? 'text/csv;charset=utf-8' : 'application/json' });
     const link = document.createElement('a');
@@ -475,7 +556,125 @@ function App() {
     link.download = csv ? 'repayment-schedule.csv' : 'loan-scenario.json';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    notify('info', `Download requested: ${link.download}`);
+    return `Download requested: ${link.download}`;
+  }
+
+  function requireResult() {
+    if (!result) throw new AssistantError(calculation.error || PLAN_SETUP);
+    return result;
+  }
+
+  function revisionAt(index) {
+    const event = scenario.events[index - 1];
+    if (!event) throw new AssistantError(`There is no revision ${index}. Type list revisions to see them.`);
+    return event;
+  }
+
+  function runAssistantCommand(command) {
+    switch (command.type) {
+      case 'help':
+        return ASSISTANT_HELP;
+      case 'restart':
+        return restartScenario();
+      case 'undo':
+        if (!history.past.length) throw new AssistantError('Nothing to undo.');
+        undo();
+        return 'Undid your last change.';
+      case 'redo':
+        if (!history.future.length) throw new AssistantError('Nothing to redo.');
+        redo();
+        return 'Redid the change.';
+      case 'summary': {
+        const current = requireResult();
+        return [
+          `Starting installment: ${money(current.emi0)}`,
+          `Total interest: ${money(current.interest)}`,
+          `Total repaid: ${money(current.paid)}`,
+          `Processing fee: ${money(current.fee)}`,
+          `Loan term: ${termLabel(current.n, inputs.freq)} (${current.n} installments)`,
+          `Last installment: ${formatDate(current.end)}`,
+          `Revisions: ${scenario.events.length}`,
+        ].join('\n');
+      }
+      case 'fields':
+        return Object.entries(FIELD_LABELS)
+          .map(([field, label]) => `${label}: ${formatInput(field, scenario.inp[field], money)}`)
+          .join('\n');
+      case 'read':
+        return `${FIELD_LABELS[command.field]}: ${formatInput(command.field, scenario.inp[command.field], money)}`;
+      case 'set':
+        applyScenario({ ...scenario, inp: { ...scenario.inp, [command.field]: command.value } });
+        return `${FIELD_LABELS[command.field]} set to ${formatInput(command.field, command.value, money)}.`;
+      case 'revision-add': {
+        const [revision] = normalizeRevisions([{ ...command.revision, id: nextRevisionId(scenario.events) }]);
+        applyScenario({ ...scenario, events: [...scenario.events, revision] });
+        return `Added ${describeRevision(revision, money)}.`;
+      }
+      case 'revision-edit': {
+        const current = revisionAt(command.index);
+        const [revision] = normalizeRevisions([{ ...command.revision, id: current.id }]);
+        applyScenario({ ...scenario, events: scenario.events.map(event => event.id === current.id ? revision : event) });
+        if (editingId === current.id) resetDraft();
+        return `Updated revision ${command.index}: ${describeRevision(revision, money)}.`;
+      }
+      case 'revision-delete': {
+        const current = revisionAt(command.index);
+        applyScenario({ ...scenario, events: scenario.events.filter(event => event.id !== current.id) });
+        if (editingId === current.id) resetDraft();
+        return `Deleted revision ${command.index}.`;
+      }
+      case 'revision-clear':
+        if (!scenario.events.length) return 'There are no revisions to clear.';
+        applyScenario({ ...scenario, events: [] });
+        if (editingId !== null) resetDraft();
+        return 'Cleared all revisions.';
+      case 'revision-list':
+        if (!scenario.events.length) return 'There are no revisions yet. Type add rate change 9.25 at 12 to add one.';
+        return scenario.events.map((event, index) => {
+          const late = result?.unapplied.includes(event.id) ? ' (after the loan ends, so no effect)' : '';
+          return `${index + 1}. ${describeRevision(event, money)}${late}`;
+        }).join('\n');
+      case 'preset': {
+        const preset = PRESETS.find(item => item.label.toLowerCase() === command.name);
+        return usePreset(preset);
+      }
+      case 'version-save':
+        requireResult();
+        return saveVersion();
+      case 'version-list':
+        if (!versionResults.length) return 'No versions are saved yet. Type save version to save the current scenario.';
+        return versionResults.map(version => {
+          const ccy = version.state.inp.ccy;
+          return `${version.label}: starting installment ${formatMoney(version.result.emi0, ccy)}, `
+            + `total interest ${formatMoney(version.result.interest, ccy)}, ${version.result.n} installments`;
+        }).join('\n');
+      case 'version-load':
+        return loadVersion(findVersion(command.number));
+      case 'version-delete':
+        return deleteVersion(findVersion(command.number).label);
+      case 'tab':
+        setTab(command.tab);
+        return `Opened the ${command.tab} tab.`;
+      case 'chart':
+        requireResult();
+        setChartMetric(command.metric);
+        setTab('Overview');
+        return `Showing the ${command.metric.toLowerCase()} chart.`;
+      case 'schedule':
+        requireResult();
+        setScheduleView(command.view);
+        setTab('Schedule');
+        return `Showing the schedule by ${command.view === 'year' ? 'year' : 'installment'}.`;
+      case 'details':
+        setDetailsOpen(command.open);
+        return `Loan details ${command.open ? 'shown' : 'hidden'}.`;
+      case 'export':
+        requireResult();
+        setDownloadFormat(command.format);
+        return downloadResults(command.format);
+      default:
+        throw new AssistantError("I didn't understand that. Type help to see what I can do.");
+    }
   }
 
   const interestDifference = result && Math.round((original.interest - result.interest) * 100) / 100;
@@ -510,27 +709,31 @@ function App() {
         }}>
         <div className="preset-block"><span className="field-label">Select your Loan Type</span>
           <div className="preset-buttons">{PRESETS.map(preset => <button type="button" className="chip" key={preset.label}
-            onClick={() => usePreset(preset)}>{preset.label}</button>)}</div>
+            onClick={() => notify('info', usePreset(preset))}>{preset.label}</button>)}</div>
           <small>Loading a sample clears your revisions.</small>
         </div>
         <div className="fields">
-          <label className="field full"><span>Loan amount</span><input type="number" min="0.01" step="0.01" inputMode="decimal"
-            value={scenario.inp.principal} onChange={event => setInput('principal', event.target.value)} /></label>
-          <label className="field"><span>Annual interest rate (%)</span><input type="number" min="0" max="50" step="0.01" inputMode="decimal"
-            value={scenario.inp.rate} onChange={event => setInput('rate', event.target.value)} /></label>
-          <label className="field"><span>Processing fee (%)</span><input type="number" min="0" step="0.01" inputMode="decimal"
-            value={scenario.inp.fee} onChange={event => setInput('fee', event.target.value)} /></label>
-          <label className="field"><span>Term (years)</span><input type="number" min="0" max="40" step="1" inputMode="numeric"
-            value={scenario.inp.years} onChange={event => setInput('years', event.target.value)} /></label>
-          <label className="field"><span>Additional months</span><input type="number" min="0" max="11" step="1" inputMode="numeric"
-            value={scenario.inp.months} onChange={event => setInput('months', event.target.value)} /></label>
+          <NumericField full label="Loan amount" example={DEFAULT_INPUTS.principal} min="0" step="0.01" inputMode="decimal"
+            value={scenario.inp.principal} onChange={event => setInput('principal', event.target.value)} />
+          <NumericField label="Annual interest rate (%)" example={DEFAULT_INPUTS.rate} min="0" max="50" step="0.01" inputMode="decimal"
+            value={scenario.inp.rate} onChange={event => setInput('rate', event.target.value)} />
+          <NumericField label="Processing fee (%)" example={DEFAULT_INPUTS.fee} min="0" step="0.01" inputMode="decimal"
+            value={scenario.inp.fee} onChange={event => setInput('fee', event.target.value)} />
+          <NumericField label="Term (years)" example={DEFAULT_INPUTS.years} min="0" max="40" step="1" inputMode="numeric"
+            value={scenario.inp.years} onChange={event => setInput('years', event.target.value)} />
+          <NumericField label="Additional months" example={3} min="0" max="11" step="1" inputMode="numeric"
+            value={scenario.inp.months} onChange={event => setInput('months', event.target.value)} />
           <label className="field"><span>Repayment frequency</span><select value={scenario.inp.freq}
             onChange={event => setInput('freq', event.target.value)}>{Object.entries(FREQUENCIES).map(([key, item]) =>
               <option value={key} key={key}>{item.label}</option>)}</select></label>
           <label className="field"><span>Currency</span><select value={scenario.inp.ccy}
             onChange={event => setInput('ccy', event.target.value)}>{CURRENCIES.map(code => <option key={code} value={code}>{code}</option>)}</select></label>
-          <label className="field full"><span>First installment date</span><input type="date" value={scenario.inp.start}
-            onChange={event => setInput('start', event.target.value)} /></label>
+          <label className="field full"><span id="first-installment-label">First installment date</span>
+            <input type="date" value={scenario.inp.start} aria-labelledby="first-installment-label"
+              aria-describedby={!scenario.inp.start ? 'first-installment-example' : undefined}
+              onChange={event => setInput('start', event.target.value)} />
+            {!scenario.inp.start && <small className="field-example" id="first-installment-example">e.g. {formatDate(DEFAULT_INPUTS.start)}</small>}
+          </label>
         </div>
         <p className="input-note">Partial periods are rounded up. Currency changes formatting only; no conversion is applied.</p>
         {calculation.error && <div className="notice error" role="alert">{calculation.error}</div>}
@@ -547,7 +750,7 @@ function App() {
               <select value={downloadFormat} onChange={event => setDownloadFormat(event.target.value)}>
                 <option value="csv">Schedule CSV</option><option value="json">Scenario JSON</option>
               </select></label>
-            <button type="button" className="button primary export-button" disabled={!result} onClick={downloadResults}>
+            <button type="button" className="button primary export-button" disabled={!result} onClick={() => notify('info', downloadResults())}>
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2"
                 strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
               Download
@@ -560,13 +763,13 @@ function App() {
       <div className="main-content">
         <div key={tab} className={`dashboard-panel${tab === 'Overview' ? ' overview-panel' : ''}`} id="dashboard-panel" role="tabpanel"
           aria-labelledby={`tab-${DASHBOARD_TABS.indexOf(tab)}`} tabIndex={0}>
-        {!result && !detailsOpen && <div className="notice error" role="alert">{calculation.error}{' '}
+        {calculation.error && !detailsOpen && <div className="notice error" role="alert">{calculation.error}{' '}
           <button type="button" className="text-button" onClick={() => {
             setDetailsOpen(true);
             detailsToggle.current.focus();
           }}>Edit loan details</button></div>}
         {!result && ['Overview', 'Schedule'].includes(tab) &&
-          <section className="pane empty-state"><h2>Your plan will appear here</h2><p>Enter valid loan details to calculate your repayment schedule.</p></section>}
+          <section className="pane empty-state"><h2>Your plan will appear here</h2><p>{PLAN_SETUP}</p></section>}
         {tab === 'Overview' && result &&
           <section className="pane overview-card" aria-labelledby="overview-title">
             <div className="overview-head">
@@ -602,20 +805,20 @@ function App() {
           </div>
           <form className="revision-form" onSubmit={saveRevision} noValidate>
             <label className="field"><span>Revision type</span><select value={draft.type} onChange={event => setDraft(current => ({
-              ...current, type: event.target.value, value: '', mode: event.target.value === 'emi' ? 'tenure' : current.mode,
+              ...current, type: event.target.value, value: 0, mode: event.target.value === 'emi' ? 'tenure' : current.mode,
             }))}>{Object.entries(REVISION_NAMES).map(([key, name]) => <option value={key} key={key}>{name}</option>)}</select></label>
-            <label className="field"><span>At installment #</span><input type="number" min="1" step="1" inputMode="numeric" placeholder="e.g. 25"
-              value={draft.at} onChange={event => setDraft(current => ({ ...current, at: event.target.value }))} /></label>
-            <label className="field"><span>{draft.type === 'rate' ? 'New annual rate (%)' : draft.type === 'prepay' ? 'Prepayment amount' : 'New installment amount'}</span>
-              <input type="number" min={draft.type === 'rate' ? '0' : '0.01'} max={draft.type === 'rate' ? '50' : undefined}
-                step="0.01" inputMode="decimal" placeholder={draft.type === 'rate' ? 'e.g. 9.25' : 'Enter an amount'}
-                value={draft.value} onChange={event => setDraft(current => ({ ...current, value: event.target.value }))} /></label>
+            <NumericField label="At installment #" example={25} min="1" step="1" inputMode="numeric"
+              value={draft.at} onChange={event => setDraft(current => ({ ...current, at: event.target.value }))} />
+            <NumericField label={draft.type === 'rate' ? 'New annual rate (%)' : draft.type === 'prepay' ? 'Prepayment amount' : 'New installment amount'}
+              example={REVISION_EXAMPLES[draft.type]} min={draft.type === 'rate' ? '0' : '0.01'} max={draft.type === 'rate' ? '50' : undefined}
+              step="0.01" inputMode="decimal" value={draft.value}
+              onChange={event => setDraft(current => ({ ...current, value: event.target.value }))} />
             {draft.type !== 'emi' && <label className="field"><span>After the change</span><select value={draft.mode}
               onChange={event => setDraft(current => ({ ...current, mode: event.target.value }))}>
               <option value="tenure">Keep installment; change term</option><option value="emi">Keep end date; change installment</option>
             </select></label>}
             <div className="revision-submit"><button type="submit" className="button primary">{editingId === null ? 'Add revision' : 'Save revision'}</button>
-              {editingId !== null && <button type="button" className="button" onClick={() => { setEditingId(null); setDraft(NEW_REVISION); setDraftError(''); }}>Cancel</button>}</div>
+              {editingId !== null && <button type="button" className="button" onClick={resetDraft}>Cancel</button>}</div>
             {draftError && <p className="form-error" role="alert">{draftError}</p>}
           </form>
           {scenario.events.length ? <ol className="revision-list">{scenario.events.map((event, index) => <li key={event.id}>
@@ -633,10 +836,11 @@ function App() {
           <Schedule result={result} currency={currency} money={money} view={scheduleView} setView={setScheduleView} />}
 
         {tab === 'Overview' && <div className="overview-lower">
-          {result && <BalanceChart result={result} original={original} events={scenario.events} money={money} />}
+          {result && <BalanceChart result={result} original={original} events={scenario.events} money={money}
+            metric={chartMetric} setMetric={setChartMetric} />}
           <section className="pane versions-card" aria-labelledby="versions-title">
           <div className="section-heading"><div><span className="eyebrow">SAVE AND COMPARE</span><h2 id="versions-title">Your scenarios</h2></div>
-            <button type="button" className="button primary" title="Save this scenario in this browser" onClick={saveVersion} disabled={!result}>Save current version</button></div>
+            <button type="button" className="button primary" title="Save this scenario in this browser" onClick={() => notify('success', saveVersion())} disabled={!result}>Save current version</button></div>
           {versionResults.length ? <div className="table-scroll versions-scroll"><table className="versions-table">
             <thead><tr><th scope="col">Compare</th>{versionResults.map(version => <th scope="col" key={version.label}>
               {version.label}<small>{new Date(version.savedAt).toLocaleString()}</small></th>)}</tr></thead>
@@ -649,18 +853,12 @@ function App() {
               ['Last payment', item => formatDate(item.result.end)],
             ].map(([label, value], index) => <tr key={label}><th scope="row">{label}</th>{versionResults.map(version => {
               const output = value(version);
-              const display = index < 4 ? new Intl.NumberFormat(version.state.inp.ccy === 'INR' ? 'en-IN' : 'en-US', {
-                style: 'currency', currency: version.state.inp.ccy, minimumFractionDigits: 2, maximumFractionDigits: 2,
-              }).format(output) : output;
+              const display = index < 4 ? formatMoney(output, version.state.inp.ccy) : output;
               return <td key={version.label}>{display}</td>;
             })}</tr>)}
             <tr><th scope="row">Actions</th>{versionResults.map(version => <td key={version.label}>
-              <div className="row-actions"><button type="button" className="text-button" onClick={() => loadVersion(version)}
-                aria-label={`Load ${version.label}`}>Load</button><button type="button" className="text-button danger" onClick={() => {
-                  setVersions(current => current.filter(item => item.label !== version.label));
-                  setVersionsDirty(true);
-                  notify('success', `${version.label} deleted.`);
-                }} aria-label={`Delete ${version.label}`}>Delete</button></div></td>)}</tr></tbody>
+              <div className="row-actions"><button type="button" className="text-button" onClick={() => notify('info', loadVersion(version))}
+                aria-label={`Load ${version.label}`}>Load</button><button type="button" className="text-button danger"                 onClick={() => notify('success', deleteVersion(version.label))} aria-label={`Delete ${version.label}`}>Delete</button></div></td>)}</tr></tbody>
           </table></div> : <p className="empty-revisions">No saved versions yet. Save your current plan to compare it later.</p>}
           </section>
         </div>}
@@ -669,6 +867,7 @@ function App() {
         </div>
       </div>
     </main>
+    <LoanAssistant run={runAssistantCommand} />
   </>;
 }
 
